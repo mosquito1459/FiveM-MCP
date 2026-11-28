@@ -3,9 +3,9 @@ game 'gta5'
 lua54 'yes'
 
 name 'ai_dev_bridge'
-description 'DEV ONLY: localhost HTTP bridge for the FiveM AI MCP (server/client Lua eval, console buffer, screenshots)'
-version '1.1.0'
+description 'DEV ONLY: localhost HTTP bridge for the FiveM AI MCP (server/client Lua eval, console buffer, screenshots, entity/statebag inspector, navigation, camera, pause menu & event tracer)'
+version '1.3.0'
 
-shared_script 'shared/serialize.lua'
+shared_scripts { 'shared/serialize.lua', 'shared/trace.lua' }
 server_script 'server/main.lua'
-client_scripts { 'client/main.lua', 'client/inspect.lua' }
+client_scripts { 'client/main.lua', 'client/controls.lua', 'client/inspect.lua' }

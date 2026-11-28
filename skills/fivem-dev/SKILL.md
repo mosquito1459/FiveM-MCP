@@ -1,6 +1,6 @@
 ---
 name: fivem-dev
-description: Build, run and verify FiveM (FXServer / GTA V) resources against a live local server and game using the `fivem` MCP tools — restart resources, read server console and client errors, run server/client Lua, drive NUI menus, inspect entities (netId, model, position, distance) and take screenshots. Use this whenever the user works on FiveM scripts, fxmanifest.lua, client/server Lua, NUI/ui_page, natives, txAdmin/FXServer, or asks to "test it in game", spawn/inspect a vehicle, ped or object, find what entity is in front of the player, or check what the player sees — even if they don't mention the MCP.
+description: Build, run, drive and verify FiveM (FXServer / GTA V) resources against a live local server and game using the `fivem` MCP tools — reload_and_verify resources, read server console and client errors, run server/client Lua, walk/navigate, press keys & RegisterKeyMapping binds, control camera & Pause Menu, drive NUI menus (click/type/key/drag), inspect entities & StateBags, query ESX/QBCore/DB read-only, profile CPU/FPS, and take composite 3D+NUI screenshots. Use this whenever the user works on FiveM scripts, fxmanifest.lua, client/server Lua, NUI/ui_page, natives, txAdmin/FXServer, or asks to "test it in game".
 ---
 
 # FiveM dev loop with the `fivem` MCP
@@ -8,9 +8,9 @@ description: Build, run and verify FiveM (FXServer / GTA V) resources against a 
 These tools are hands and eyes inside a running **local** FXServer and the FiveM client on the same PC.
 Use them to prove a change works in the real game instead of guessing from code.
 
-## 0. Check the connection first
+## 0. Check the connection & game window first
 
-Call `get_server_status` once at the start. It should list the connected player(s).
+Call `get_server_status` once at the start. If screenshots or `Wait(0)` loops time out, check `control_game_window` (`action: "status"`) — if the user minimized FiveM (`isMinimized: true`), call `control_game_window` with `action: "restore_no_focus"` to un-minimize without stealing focus. Keep FiveM in **Windowed** or **Windowed Borderless** mode.
 
 | Symptom | Cause / fix |
 | :-- | :-- |
@@ -22,71 +22,39 @@ Call `get_server_status` once at the start. It should list the connected player(
 | `screencapture is not started` | `ensure screencapture` on the server (screenshots only) |
 | RCON timeout | wrong `rcon_password`, or server down |
 
-**Installing the server side** (only if missing — ask before editing the user's server):
-copy `${CLAUDE_PLUGIN_ROOT}/fxserver-resources/ai_dev_bridge` into the server's `resources/` folder
-(a folder that is already ensured, or add `ensure ai_dev_bridge`), add `set ai_bridge_token "<same token as the plugin>"`
-to a cfg that is not committed (e.g. a secrets cfg), then `restart_resource ai_dev_bridge`.
-It needs the `screencapture` resource for game screenshots. Never install it on a public server: `/eval` is remote code execution by design (it only accepts localhost + token).
+**Installing/updating the server side** (ask before editing the user's server):
+copy `${CLAUDE_PLUGIN_ROOT}/fxserver-resources/ai_dev_bridge` into the server's `resources/` folder, add `set ai_bridge_token "<same token as the plugin>"` to a non-committed cfg, then `restart_resource ai_dev_bridge`. Never install it on a public server.
 
-## 1. The loop
+## 1. The fast dev loop
 
 1. **Write** the resource files directly in the server's `resources/` tree (`fxmanifest.lua`, client/server Lua, `html/`).
-   If you don't know where the server lives, ask it instead of searching the disk: `eval_server_lua` with
-   `return GetResourcePath(GetCurrentResourceName())` returns the bridge's own folder (e.g. `E:/srv/resources/[local]/ai_dev_bridge`).
-   Its parent is a folder the server already loads. Put new resources next to it, or in another folder that `server.cfg` ensures (`ensure [folder]` loads everything inside).
-   A resource outside any ensured folder still works with `restart_resource`, but it won't start on the next server boot, so tell the user.
-2. **`restart_resource <name>`** — runs `refresh` + `ensure`, so new folders and manifest changes are picked up. Read its output: a typo in the manifest shows up here.
-3. **Check errors on both sides** — this is where most bugs show up:
-   - `get_server_console` with `filter: "error|warn"`. Keep the returned `lastSeq` and pass it as `since` next time to see only new lines.
-   - `read_client_log` with `filter: "SCRIPT ERROR|error during|Warning"`. Errors thrown inside NUI callbacks are logged as `error during NUI callback ...`, **not** `SCRIPT ERROR`, so a filter on `SCRIPT ERROR` alone misses them.
-4. **Exercise the feature** like a player would:
-   - in-game commands: `eval_client_lua` with `ExecuteCommand('mycmd arg')`
-   - events: `trigger_client_event`, or `eval_server_lua` with `TriggerClientEvent(...)`
-   - menus: open it, then `simulate_nui_click` / `simulate_nui_input` on real selectors
-5. **Verify with data first, pixels second** (see §2). Compare client vs server state when both are involved.
-6. **Fix and repeat.** Then clean up: delete test entities, close menus (check `IsNuiFocused()` is false, or the user's mouse stays captured), and clear overlays (`inspect_entities` with `durationMs: 0`).
+   - Need DB table/column names? Call `query_database_readonly` (`SHOW TABLES`, `DESCRIBE users`, `SELECT ...`) before guessing SQL columns.
+   - Need player job, money, or inventory? Call `get_player_framework_state` (auto-detects ESX, QBCore, Qbox, and `ox_inventory`).
+2. **`reload_and_verify <resourceName>`** — snapshots server/client/NUI log cursors, runs `refresh` + `ensure`, waits for client & NUI startup, and returns ONLY fresh server errors, client F8 errors (`SCRIPT ERROR` + `error during NUI callback`), NUI console errors, and hanging NUI callbacks in **one call**.
+3. **Exercise the feature like a real player** (all work even when FiveM is unfocused behind other windows!):
+   - **Walk / enter vehicles**: `navigate_player` (walks/runs/sprints to `x, y, z`, camera-relative `forward`/`right`, or `targetNetId` using NavMesh + automatic straight-line fallback inside custom MLOs; or `action: "enter_vehicle" | "exit_vehicle"`).
+   - **Look / aim / shoot**: `control_camera` (orient camera & ped toward `x, y, z` or `netId`, toggle `first_person`/`third_medium`, aim or shoot).
+   - **Press keys, interactions & keybinds**: `simulate_game_input` (e.g. `input: "E"`, `"F2"`, `"ALT"`, chords `controls: ["SPRINT", "W"]`, or sequences). In `auto` mode, pressing `"F2"` fires **both** GTA `SetControlNormal` AND any `RegisterKeyMapping` (`+cmd`/`-cmd` or command) bound to `F2`! Use `list_key_mappings` to see all custom server keybinds.
+   - **Pause Menu & Map**: `control_pause_menu` (`open`, `open_map`, `navigate` on `pad = 2` with `["RB", "DOWN", "ACCEPT"]`, `close`, `set_waypoint`).
+   - **NUI menus & inventories**: `inspect_nui_interactive` first (compact list of buttons/inputs/selectors, 10x smaller than `inspect_nui_dom`), then `simulate_nui_click`, `simulate_nui_input`, `simulate_nui_key` (`"Escape"`, `"Enter"`), or `simulate_nui_drag` (drag-and-drop inventory slots). If a UI hangs on "Loading…", call `get_nui_callbacks` to spot Lua callbacks that errored before calling `cb(...)`.
+4. **Verify with data first, pixels second**:
+   - Events & sync: `trace_events` (`action: "start"` -> trigger feature -> `action: "read"` -> `action: "stop"`) and `inspect_statebags` (compares server vs client StateBags & OneSync position delta).
+   - Performance: `profile_performance` records FXServer CPU ticks (avg/max spike ms per resource) + client FPS & entity pools.
+5. **Clean up in one call**: run `cleanup_session` when done — it deletes MCP-spawned vehicles/entities on client & server, clears 3D `inspect_entities` labels, closes the Pause Menu if open, releases stuck NUI focus (`SetNuiFocus(false, false)`), and stops active traces.
 
 ## 2. Seeing the game: text before images
 
-**First decide whether you can actually see images.** If your model has no image input, or the host strips images, screenshots are useless to you. Use `inspect_entities` with `screenshot: false`, `inspect_nui_dom` and `eval_nui_js` instead; they carry the same facts as text. Users without vision can set the plugin option *Return images* to off.
+- **`inspect_entities`** returns a plain-text report + JSON (exact coords, distance, `ent`, `netId`, `lineOfSight`, `Entity(ent).state` keys, vehicle health/locks, and `centerLabel` = entity in front of the player) + an annotated screenshot. Always trust numbers from text/JSON over reading small text in images.
+- **`capture_game_screenshot`**: pass `includeNui: true` to composite the live transparent NUI overlay onto the 3D game view in a single image! Pass `includeNui: false` (default) for 3D + Scaleform/Pause Menu/DrawText only.
+- **`capture_nui_screenshot`**: captures a single resource's `ui_page` or `"root"` overlay as PNG.
 
-Even with vision, take **numbers from text, not from the picture**. In-game labels are small and get misread (`13570` vs `I3570`, a lost minus sign). Use images to confirm layout and visual bugs.
+## 3. Client Lua and NUI gotchas
 
-- **`inspect_entities`** is the go-to for "what is around / in front of the player". Its first block is a plain-text report:
-  ```
-  PLAYER id 1 "Name"  pos 234.54, 340.44, 105.53  heading 120.4
-  4 entities within 30m, showing 4 (closest first); in front (closest to screen centre): [1]
-  [1] vehicle zentorno  dist 4.70m  pos 229.95, 339.51, 105.11  heading 111.7  ent 9986  net 65533  screen 0.528,0.509  plate 21IEB985
-  [3] vehicle sultan  dist 10.61m  pos ...  BLOCKED (no line of sight)
-  ```
-  Then the same data as JSON. The report is also printed to the client F8 console.
-  - "the car in front" = the `in front` label. Restrict with `types: ["vehicle"]`.
-  - `onScreen` only means inside the camera view. `BLOCKED` means a wall is in between, so it won't be visible in a screenshot.
-  - Labels `[n] model / ent / net / coords` are drawn in-game with native DrawText and **do** appear in game screenshots. They stay for `durationMs`; pass `durationMs: 0` to clear them.
-  - `ent` is a client-local handle; only `net` (netId) means the same entity on server and other clients. Server side: `NetworkGetEntityFromNetworkId(netId)`.
-- **`capture_game_screenshot`**: the 3D scene, minimap and DrawText, but **no NUI**.
-- **`capture_nui_screenshot`**: `resourceName` = that resource's ui_page, or `"root"` = the whole NUI overlay.
-- All capture tools take `saveTo: "<path>"` to also write the file (for docs, editing or comparing later). Use a native Windows path (`C:/...`), not a Git-Bash `/c/...` path.
+- `eval_client_lua` / `eval_server_lua` run inside `ai_dev_bridge`. Reach other resources via `exports.<res>:<fn>()`, StateBags, or events. Client eval automatically switches to `TriggerLatentServerEvent` for payloads > 16 KB (up to 512 KB) and guards against circular table references.
+- Natives returning BOOL often give `1`/`false` rather than `true`. Write `x == true or x == 1`.
+- Wrap NUI callback bodies in `pcall` and always call `cb(...)`, otherwise `fetch('https://res/cb')` hangs forever (check `get_nui_callbacks`).
 
-## 3. Client Lua and NUI: things that bite
+## 4. Ground rules
 
-- `eval_client_lua` / `eval_server_lua` run **inside the `ai_dev_bridge` resource**. Other resources' locals and globals aren't visible. Go through `exports.<res>:<fn>()` or events. When writing a resource you will test, add a small test export that returns its state (e.g. `exports('getLast', ...)` on both client and server), so you can compare client vs server values directly.
-- Use `return` to get values back, and keep results small (a few KB; they travel as a net event). `Wait()` is allowed. Multiple return values come back as an array.
-- Natives returning BOOL often give `1`/`false` rather than `true`. Write `x == true or x == 1` when the boolean matters.
-- Check native names: a wrong name is a runtime `attempt to call a nil value`, not a load error (e.g. it's `NetworkDoesNetworkIdExist`, not `NetworkDoesNetIdExist`).
-- NUI: every resource's `ui_page` is an iframe at `https://cfx-nui-<resource>/`. `resourceName` must be exact. `list_nui_frames` shows what's loaded. Clicks work even without NUI focus.
-- Wrap NUI callback bodies in `pcall` and always call `cb(...)`. If the Lua errors before `cb`, the page's `fetch` never resolves and the UI hangs (e.g. stuck on "Loading…").
-- `get_nui_console` only captures messages logged after the first NUI tool call. Uncaught page errors can't be attributed to a frame, so they may come from another resource.
-- `filter` arguments are **JavaScript** regexes (e.g. `[]]` matches nothing; use `\\]`).
-
-## 4. Server side
-
-- Server IDs are not always 1. Omit `targetPlayerId` to use the first connected player, or read the IDs from `get_server_status`.
-- `execute_server_command` returns the command's own console output. Output that happens later (async errors, other resources) is only in `get_server_console`.
-- With OneSync, server-created entities (`CreateVehicleServerSetter`) get a netId immediately. The client sees them once streamed in (`NetworkDoesNetworkIdExist`). Positions on client and server should agree within a few cm; a larger gap means sync or ownership problems.
-
-## 5. Ground rules
-
-- Dev servers only. Don't run destructive commands (`quit`, stopping other people's resources, DB writes) without asking.
-- Leave the game as you found it: delete what you spawned, close menus, clear overlays.
-- Report what you verified and how (which tool, what values), and what you could not verify.
+- Dev servers only. Don't run destructive commands (`quit`, stopping unrelated resources, mutating DB writes) without asking.
+- Always run `cleanup_session` (or `reset_nui_focus`) when finished so the user's game is left clean and mouse isn't trapped.

@@ -13,6 +13,30 @@ export interface ConsoleLine {
   message: string;
 }
 
+export interface CleanupResponse {
+  success: boolean;
+  playerOnline: boolean;
+  client?: {
+    deletedClientEntities: number;
+    remainingNetIds: number[];
+    wasNuiFocused: boolean;
+    nuiFocusReset: boolean;
+    overlayCleared: boolean;
+    clientTraceStopped: boolean;
+  };
+  clientError?: string;
+  deletedServerEntities: number;
+  serverTraceStopped: boolean;
+}
+
+export interface StateBagsResponse {
+  success: boolean;
+  targetPlayer?: number;
+  syncDeltaMeters?: number | null;
+  server: Record<string, unknown>;
+  client?: Record<string, unknown>;
+}
+
 /** HTTP client for the ai_dev_bridge resource (served by FXServer at /ai_dev_bridge/*). */
 export class BridgeClient {
   private endpoint = config.fxServer.bridgeEndpoint.replace(/\/+$/, "");
@@ -35,20 +59,21 @@ export class BridgeClient {
     return JSON.parse(text) as T;
   }
 
-  evalServerLua(code: string) {
-    return this.request<BridgeEvalResponse>("POST", "/eval", { code });
+  evalServerLua(code: string, timeoutMs = 25000) {
+    return this.request<BridgeEvalResponse>("POST", "/eval", { code }, timeoutMs);
   }
 
   /** targetPlayer omitted = first connected player. */
   evalClientLua(code: string, targetPlayer?: number, timeoutMs?: number) {
-    return this.request<BridgeEvalResponse>("POST", "/client-eval", { code, targetPlayer, timeoutMs });
+    const httpTimeout = Math.max((timeoutMs ?? 15000) + 5000, 25000);
+    return this.request<BridgeEvalResponse>("POST", "/client-eval", { code, targetPlayer, timeoutMs }, httpTimeout);
   }
 
   triggerClientEvent(event: string, targetPlayer?: number, args: unknown[] = []) {
     return this.request<unknown>("POST", "/client-trigger", { event, targetPlayer, args });
   }
 
-  /** Returns a data URI (data:image/jpeg;base64,...). */
+  /** Returns a data URI (data:image/webp;base64,...). */
   async captureScreenshot(targetPlayer?: number): Promise<string> {
     const r = await this.request<{ image: string }>("POST", "/screenshot", { targetPlayer });
     return r.image;
@@ -64,5 +89,19 @@ export class BridgeClient {
       resources: Array<{ name: string; state: string }>;
       consoleSeq: number;
     }>("GET", "/status");
+  }
+
+  cleanupSession(opts: { targetPlayer?: number; resetNuiFocus?: boolean; stopTraces?: boolean; netIds?: number[] } = {}) {
+    return this.request<CleanupResponse>("POST", "/cleanup", opts);
+  }
+
+  inspectStateBags(opts: {
+    targetPlayer?: number;
+    netId?: number;
+    includeGlobal?: boolean;
+    compareClient?: boolean;
+    keys?: string[];
+  } = {}) {
+    return this.request<StateBagsResponse>("POST", "/statebags", opts);
   }
 }
