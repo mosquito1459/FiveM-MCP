@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { createFivemMcpServer, SERVER_NAME, SERVER_VERSION } from "./mcpServer.js";
+import { createFivemMcpServer, SERVER_NAME } from "./mcpServer.js";
+import { SERVER_VERSION } from "./version.js";
 
 // stdout is the MCP channel: log to stderr only.
 await createFivemMcpServer().connect(new StdioServerTransport());

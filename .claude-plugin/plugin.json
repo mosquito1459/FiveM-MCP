@@ -1,7 +1,7 @@
 {
   "name": "fivem-mcp",
   "displayName": "FiveM MCP",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Let an agent build, drive, and verify FiveM resources against a local FXServer and running game: reload_and_verify, RCON, server/client Lua eval, navigation, camera, Pause Menu, keymappings, NUI DevTools, composite 3D+NUI screenshots, entity/StateBag inspector, CPU profiler, and read-only DB/framework tools. Dev servers only.",
   "author": {
     "name": "mosquito1459",

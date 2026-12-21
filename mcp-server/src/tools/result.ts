@@ -5,7 +5,7 @@ import { config } from "../config.js";
 type Content = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
 
 export const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] as Content[] });
-export const json = (v: unknown) => text(JSON.stringify(v, null, 2));
+export const json = (v: unknown) => text(JSON.stringify(v, null, 2) ?? "undefined"); // e.g. NUI JS that returns nothing
 // eval responses: { success:false } must surface as a tool error, not a normal result
 export const evalResult = (r: { success: boolean }) => (r.success ? json(r) : { isError: true, ...json(r) });
 export const fail = (t: string) => ({ isError: true, ...text(t) });

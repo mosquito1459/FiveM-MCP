@@ -34,13 +34,24 @@ It ships three things:
    ```
    Turn **Return images** off if your model or MCP host can't take image input; every tool still returns its data as text.
 
-## Tools (38 Tools across 5 Layers)
+3. **Every other harness** (Codex, DeepSeek Harness, OpenCode, Antigravity, Gemini CLI, Copilot, VS Code): fill `mcp-server/.env` (see manual setup), then
+   ```
+   node scripts/install-harnesses.mjs
+   ```
+   It installs the skill and registers the MCP server in each harness it finds, backing up configs first. Re-run it after an update. Put notes about your own machine in `skills/fivem-dev/local.md` (git-ignored); they are installed with the skill.
+
+## The agent on screen
+
+It plays with a full keyboard and mouse: WASD, sprint, jump, driving, menus, and turning the view while moving. While an agent works, the player sees a pulsing blue edge around the game and a blue cursor that glides to each target, labelled with what it is doing (left click, right click, dragging, typing). It is drawn in FiveM's own NUI layer and all input goes through CEF DevTools and game natives, so **the Windows cursor, keyboard and focused window are never touched**: keep browsing while the agent plays. Frames are read from the game's back buffer inside the process, so FiveM may be covered by other windows, but not minimized.
+
+## Tools (41 Tools across 6 Layers)
 
 | Layer | Tools |
 | :-- | :-- |
 | **Server & Diagnostics** | `reload_and_verify` (refresh + ensure + fresh server/client/NUI error diff), `restart_resource`, `execute_server_command` (RCON), `get_server_console`, `eval_server_lua`, `get_server_status`, `trace_events` (live event & StateBag sniffer), `profile_performance` (FXServer CPU profiler + client FPS/pools) |
-| **Client & Full Game Control** | `eval_client_lua` (auto-switches to latent events up to 512 KB), `trigger_client_event`, `simulate_game_input` (GTA controls + chords + auto `RegisterKeyMapping` triggers), `list_key_mappings`, `navigate_player` (NavMesh walk/run/sprint + MLO fallback + enter/exit vehicle), `control_camera` (lookAt, 1st/3rd person, aim/shoot), `control_pause_menu` (open/navigate/close MP Pause Menu, Map & GPS waypoint), `control_game_window` (check/un-minimize FiveM window without stealing focus, or opt-in OS scancode `SendInput`), `get_player_coords`, `set_player_coords`, `spawn_client_vehicle`, `read_client_log` (incremental byte-offset cursor), `cleanup_session` |
+| **Client & Full Game Control** | `eval_client_lua` (auto-switches to latent events up to 512 KB), `trigger_client_event`, `simulate_game_input` (the full keyboard and mouse buttons: press, hold and release any key or combo, driving every GTA control and `RegisterKeyMapping` bound to it), `list_key_mappings`, `navigate_player` (NavMesh walk/run/sprint + MLO fallback + enter/exit vehicle), `control_camera` (lookAt, 1st/3rd person, aim/shoot), `control_pause_menu` (open/navigate/close MP Pause Menu, Map & GPS waypoint), `control_game_window` (check/un-minimize FiveM window without stealing focus, or opt-in OS scancode `SendInput`), `get_player_coords`, `set_player_coords`, `spawn_client_vehicle`, `read_client_log` (incremental byte-offset cursor), `cleanup_session` |
 | **NUI (CEF DevTools :13172)** | `list_nui_frames`, `inspect_nui_interactive` (compact interactive element map), `inspect_nui_dom`, `eval_nui_js`, `simulate_nui_click`, `simulate_nui_input`, `simulate_nui_key` (works unfocused), `simulate_nui_drag` (inventory drag-and-drop), `capture_nui_screenshot`, `get_nui_console`, `get_nui_callbacks` (detects hanging Lua callbacks), `reset_nui_focus` |
+| **Screen (computer use)** | `game_computer` (screenshot, move, click, drag, scroll and type by pixel, any key or combo such as `SHIFT+W`, `mouse_look` to turn the camera; each returns a fresh 3D + NUI frame), `watch_game_screen` (consecutive live frames), `agent_overlay` (show/hide the cursor and edge) |
 | **Vision & Sync** | `capture_game_screenshot` (supports `includeNui: true` to composite 3D game + NUI in one image), `inspect_entities` (includes Entity StateBags & vehicle health), `inspect_statebags` (Server vs Client StateBags & OneSync position delta) |
 | **Framework & DB** | `get_player_framework_state` (auto-detects ESX, QBCore, Qbox & `ox_inventory`), `query_database_readonly` (safe read-only `SELECT`/`SHOW`/`DESCRIBE` via `oxmysql` / `mysql-async`) |
 

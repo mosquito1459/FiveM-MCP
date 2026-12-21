@@ -1,5 +1,6 @@
 import puppeteer, { Browser, Frame, HTTPRequest, Page } from "puppeteer-core";
 import { config } from "./config.js";
+import { Screen, type Button, type Point } from "./screen.js";
 
 export interface ConsoleLogEntry {
   seq: number;
@@ -66,6 +67,7 @@ export class CdpClient {
   private inFlight = new Map<HTTPRequest, NuiCallbackEntry>();
   private cbSeq = 0;
   private watched = new WeakSet<Page>();
+  readonly screen = new Screen(() => this.rootPage());
 
   constructor() {
     // Best-effort background attach so console errors & NUI callbacks are captured from startup if game is open.
@@ -203,6 +205,53 @@ export class CdpClient {
     }
     const urls = pages.flatMap((p) => p.frames().map((f) => f.url()));
     throw new Error(`No NUI frame for '${resource}'. Loaded frames: ${JSON.stringify(urls)}`);
+  }
+
+  /** The full-screen NUI page: root.html in a server, FiveM's own menu page outside one. */
+  async rootPage(): Promise<Page> {
+    const pages = await this.pages();
+    const page = pages.find((p) => resourceOf(p.url()) === "game") ?? pages[0];
+    if (!page) throw new Error("FiveM has no NUI page yet (still starting?).");
+    return page;
+  }
+
+  /** False in FiveM's main menu or while connecting: no player, no bridge, no per-resource frames. */
+  async inServer(): Promise<boolean> {
+    return resourceOf((await this.rootPage()).url()) === "game";
+  }
+
+  /**
+   * Mouse events go to whichever full-screen iframe is on top, which is often another resource.
+   * Lifts the target frame above the rest while `fn` runs so the event reaches the resource that was asked for.
+   */
+  private async onTop<T>(frame: Frame, fn: () => Promise<T>): Promise<T> {
+    const el = frame.parentFrame() ? await frame.frameElement() : null;
+    if (!el) return fn();
+    const before = await el.evaluate((e) => {
+      const z = (e as HTMLElement).style.zIndex;
+      (e as HTMLElement).style.zIndex = "100000";
+      return z;
+    });
+    try {
+      return await fn();
+    } finally {
+      // Leave it alone if the click itself made the game re-order the frames.
+      await el
+        .evaluate((e, z) => {
+          const s = (e as HTMLElement).style;
+          if (s.zIndex === "100000") s.zIndex = z;
+        }, before)
+        .catch(() => {});
+    }
+  }
+
+  /** Centre of an element in root-page coordinates, scrolled into view. */
+  private async pointOf(frame: Frame, selector: string): Promise<Point> {
+    const el = await frame.waitForSelector(selector, { timeout: 3000 });
+    if (!el) throw new Error(`Selector '${selector}' not found.`);
+    await el.scrollIntoView();
+    const { x, y } = await el.clickablePoint();
+    return { x, y };
   }
 
   async inspectDOM(resource: string, selector?: string): Promise<string> {
@@ -402,10 +451,10 @@ export class CdpClient {
     return { base64: mergedBase64, mimeType: "image/webp", composited: true };
   }
 
-  async click(resource: string, selector: string): Promise<void> {
-    const { frame } = await this.frameFor(resource);
-    await frame.waitForSelector(selector, { timeout: 3000 });
-    await frame.click(selector);
+  async click(resource: string, selector: string, button: Button = "left", count = 1): Promise<void> {
+    const { page, frame } = await this.frameFor(resource);
+    const p = await this.pointOf(frame, selector);
+    await this.onTop(frame, () => this.screen.click(page, p, button, count));
   }
 
   async type(resource: string, selector: string, text: string, clearFirst = false): Promise<void> {
@@ -420,14 +469,16 @@ export class CdpClient {
         }
       });
     }
+    await this.screen.moveTo(await this.pointOf(frame, selector), `Typing "${text}"`);
     await frame.type(selector, text);
   }
 
   /** Presses a keyboard key inside a resource's NUI frame (works even if the FiveM window is unfocused). */
   async pressKey(resource: string, key: string, selector?: string): Promise<void> {
     const { page, frame } = await this.frameFor(resource);
+    await this.screen.label(`Key ${key}`);
     if (selector) {
-      await frame.waitForSelector(selector, { timeout: 3000 });
+      await this.screen.moveTo(await this.pointOf(frame, selector), `Key ${key}`);
       await frame.focus(selector);
     } else {
       const iframeEl = frame === page.mainFrame() ? null : await frame.frameElement();
@@ -500,11 +551,7 @@ export class CdpClient {
     const from = { x: Math.round(offsetX + coords.src.x), y: Math.round(offsetY + coords.src.y) };
     const to = { x: Math.round(offsetX + coords.dst.x), y: Math.round(offsetY + coords.dst.y) };
 
-    await page.mouse.move(from.x, from.y);
-    await page.mouse.down({ button: "left" });
-    await page.mouse.move(from.x + 5, from.y + 5, { steps: 3 });
-    await page.mouse.move(to.x, to.y, { steps: 10 });
-    await page.mouse.up({ button: "left" });
+    await this.onTop(frame, () => this.screen.drag(page, from, to));
 
     if (coords.src.draggable) {
       await frame.evaluate(

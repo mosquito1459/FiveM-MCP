@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { BridgeClient } from "../bridgeClient.js";
+import { CdpClient } from "../cdpClient.js";
 import { readClientLog } from "../clientLog.js";
 import { controlFiveMWindow } from "../processControl.js";
 import { text, json, fail, evalResult } from "./result.js";
@@ -16,7 +17,7 @@ const inputStepSchema = z.object({
   value: z.number().optional().describe("Control normal intensity (-1.0..1.0, default 1.0)."),
 });
 
-export function registerClientTools(server: McpServer, bridge: BridgeClient) {
+export function registerClientTools(server: McpServer, bridge: BridgeClient, cdp: CdpClient) {
   const run = async (code: string, targetPlayerId?: number, timeoutMs?: number) => {
     try {
       return evalResult(await bridge.evalClientLua(code, targetPlayerId, timeoutMs));
@@ -118,19 +119,31 @@ export function registerClientTools(server: McpServer, bridge: BridgeClient) {
 
   server.tool(
     "simulate_game_input",
-    "Presses 3D gameplay controls, NativeUI/Cellphone arrows, Pause Menu controls, or FiveM `RegisterKeyMapping` keybinds in-game (works even when FiveM is unfocused in Windowed/Borderless mode!). " +
-      "In `auto` mode, pressing a key like `'E'`, `'F2'`, `'G'`, `'K'`, or `'ALT'` fires BOTH the matching GTA control (`SetControlNormal`) AND any `RegisterKeyMapping` command (`+cmd`/`-cmd` or command) bound to that key.",
+    "The game keyboard: any key, combo or held key (WASD to walk or drive, SPACE to jump, SHIFT to sprint, E, F, R, TAB, F1-F12, arrows, numpad, mouse buttons, wheel). Presses 3D gameplay controls, NativeUI/Cellphone arrows, Pause Menu controls, or FiveM `RegisterKeyMapping` keybinds in-game (works even when FiveM is unfocused in Windowed/Borderless mode!). " +
+      "In `auto` mode a key does what it does on the player's keyboard: every GTA control bound to it AND any `RegisterKeyMapping` command (`+cmd`/`-cmd` or command). " +
+      "To overlap keys, use `action: 'down'` (e.g. hold W), then press others (SPACE, E), then `action: 'up'`. Held keys let go by themselves after `holdMs` (default 10 s, max 60 s).",
     {
+      action: z.enum(["press", "down", "up", "release_all"]).default("press").describe("'down' keeps the key held after the call returns; 'up' lets it go."),
       input: z.union([z.string(), z.number()]).optional().describe("Key/control to press, e.g. 'E', 'G', 'F', 'F2', 'SPACE', 'ALT', 'UP', 'ENTER', '+handsup', or control ID 38."),
       controls: z.array(z.union([z.string(), z.number()])).optional().describe("Simultaneous chord of controls to hold together, e.g. ['SPRINT', 'W'] or ['AIM', 'ATTACK']."),
       steps: z.array(inputStepSchema).optional().describe("Optional multi-step sequence of inputs/combos executed in order."),
-      holdMs: z.number().int().min(0).max(15000).default(80).describe("Milliseconds to hold the input (default 80)."),
+      holdMs: z.number().int().min(0).max(60000).optional().describe("Milliseconds to hold: default 80, max 15000 for 'press'; for 'down' the safety limit, default 10000."),
       waitAfterMs: z.number().int().min(0).max(10000).default(50).describe("Wait after release in ms."),
       mode: z.enum(["auto", "control", "keymapping", "command", "frontend"]).default("auto"),
       targetPlayerId: target,
     },
-    async ({ input, controls, steps, holdMs, waitAfterMs, mode, targetPlayerId }) => {
+    async ({ action, input, controls, steps, holdMs: hold, waitAfterMs, mode, targetPlayerId }) => {
+      if (action !== "press") {
+        const held = controls ?? (input === undefined ? [] : [input]);
+        if (action !== "release_all" && held.length === 0) return fail(`\`input\` or \`controls\` is required for action '${action}'.`);
+        void cdp.screen.label(`Key ${action.replace("_", " ")} ${held.join("+")}`.trim());
+        const payload = { action, keys: held.map(String), maxHoldMs: hold };
+        return run(`return AiBridgeKeyboard(json.decode(${JSON.stringify(JSON.stringify(payload))}))`, targetPlayerId);
+      }
+      const holdMs = hold ?? 80;
       const opts = { input, controls, steps, holdMs, waitAfterMs, mode };
+      const keys = (steps ?? [{ input, controls }]).map((s) => (s.controls?.length ? s.controls.join("+") : s.input)).join(", ");
+      void cdp.screen.label(`Key ${keys}`);
       const totalBudget =
         (steps?.reduce((acc, s) => acc + (s.holdMs ?? 80) + (s.waitAfterMs ?? 50), 0) ?? holdMs + waitAfterMs) + 10000;
       return run(`return AiBridgeSimulateControl(json.decode(${JSON.stringify(JSON.stringify(opts))}))`, targetPlayerId, totalBudget);
@@ -172,6 +185,7 @@ export function registerClientTools(server: McpServer, bridge: BridgeClient) {
     },
     async (args) => {
       const { targetPlayerId, ...opts } = args;
+      void cdp.screen.label(opts.action === "move" ? `Moving player (${opts.gait})` : opts.action.replace("_", " "));
       return run(
         `return AiBridgeNavigate(json.decode(${JSON.stringify(JSON.stringify(opts))}))`,
         targetPlayerId,
@@ -257,7 +271,7 @@ export function registerClientTools(server: McpServer, bridge: BridgeClient) {
 
   server.tool(
     "cleanup_session",
-    "One-call test cleanup: deletes all MCP-spawned vehicles/entities (client + server), clears `inspect_entities` 3D labels, closes the Pause Menu if left open, releases stuck NUI focus (`SetNuiFocus(false, false)`), and stops active event traces.",
+    "One-call test cleanup: deletes all MCP-spawned vehicles/entities (client + server), clears `inspect_entities` 3D labels, closes the Pause Menu if left open, hides the agent cursor and working frame, releases stuck NUI focus (`SetNuiFocus(false, false)`), and stops active event traces.",
     {
       resetNuiFocus: z.boolean().default(true).describe("Release NUI cursor/keyboard focus."),
       stopTraces: z.boolean().default(true).describe("Stop any active server/client event & StateBag traces."),
@@ -269,6 +283,8 @@ export function registerClientTools(server: McpServer, bridge: BridgeClient) {
         return json(await bridge.cleanupSession({ targetPlayer: targetPlayerId, resetNuiFocus, stopTraces, netIds }));
       } catch (err: any) {
         return fail(err.message);
+      } finally {
+        await cdp.screen.hide();
       }
     }
   );

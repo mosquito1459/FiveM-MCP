@@ -57,6 +57,7 @@ function AiBridgeCleanup(opts)
         AiBridgeClearOverlay()
     end
 
+    local releasedKeys = AiBridgeKeyUp()
     local wasPauseActive = IsPauseMenuActive() == true or IsPauseMenuActive() == 1
     if wasPauseActive and opts.closePauseMenu ~= false then
         SetFrontendActive(false)
@@ -85,6 +86,7 @@ function AiBridgeCleanup(opts)
         wasNuiFocused = wasNuiFocused,
         nuiFocusReset = nuiCleared,
         overlayCleared = true,
+        releasedKeys = releasedKeys,
         clientTraceStopped = traceStopped,
     }
 end

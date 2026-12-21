@@ -65,11 +65,16 @@ export function registerNuiTools(server: McpServer, cdp: CdpClient, bridge: Brid
 
   server.tool(
     "simulate_nui_click",
-    "Clicks an element inside a resource's NUI frame.",
-    { resourceName: resource, selector: z.string() },
-    wrap(async ({ resourceName, selector }) => {
-      await cdp.click(resourceName, selector);
-      return text(`clicked ${selector}`);
+    "Clicks an element inside a resource's NUI frame, even when another resource's page covers it. The agent cursor glides there and shows the button on the player's screen.",
+    {
+      resourceName: resource,
+      selector: z.string(),
+      button: z.enum(["left", "right", "middle"]).default("left"),
+      clickCount: z.number().int().min(1).max(3).default(1).describe("2 = double click."),
+    },
+    wrap(async ({ resourceName, selector, button, clickCount }) => {
+      await cdp.click(resourceName, selector, button, clickCount);
+      return text(`${button}-clicked ${selector}`);
     })
   );
 

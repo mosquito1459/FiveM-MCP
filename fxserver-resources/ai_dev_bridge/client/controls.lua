@@ -212,8 +212,19 @@ function AiBridgeSimulateControl(opts)
             return { ok = false, error = ('Missing control/input at step %d'):format(idx) }
         end
 
+        -- Real keys (all of them, in auto mode) go through the keyboard, which knows every control bound to each key.
+        local allKeys = mode == 'auto' and not step.value and not step.pad
+        for _, inp in ipairs(rawInputs) do allKeys = allKeys and AiBridgeKeyName(inp) ~= nil end
+
+        if allKeys and not pauseActive then
+            local start, pressed = GetGameTimer(), {}
+            for _, inp in ipairs(rawInputs) do pressed[#pressed + 1] = AiBridgeKeyDown(inp, holdMs + 1000) end
+            Wait(math.max(holdMs, 50))
+            for i = #rawInputs, 1, -1 do AiBridgeKeyUp(rawInputs[i]) end
+            executed[#executed + 1] = { step = idx, keys = pressed, heldMs = GetGameTimer() - start }
+            if waitAfter > 0 then Wait(waitAfter) end
         -- Direct command mode or explicit '+cmd' string
-        if mode == 'command' or (type(rawInputs[1]) == 'string' and rawInputs[1]:sub(1, 1) == '+') then
+        elseif mode == 'command' or (type(rawInputs[1]) == 'string' and rawInputs[1]:sub(1, 1) == '+') then
             local cmd = tostring(rawInputs[1])
             ExecuteCommand(cmd)
             if cmd:sub(1, 1) == '+' then
