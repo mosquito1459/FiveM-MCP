@@ -101,8 +101,18 @@ export function installOverlay(build: string, idleMs: number) {
     gl.texParameterf(T, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     for (const mode of [gl.CLAMP_TO_EDGE, gl.MIRRORED_REPEAT, gl.REPEAT, gl.CLAMP_TO_EDGE]) gl.texParameterf(T, gl.TEXTURE_WRAP_T, mode);
     game = { gl, canvas };
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-    await new Promise((r) => setTimeout(r, 150)); // the first draws after the swap are still black
+    // The game's picture arrives some frames after the swap and draws are black until then. How many varies, so wait
+    // for a lit pixel; the limit is for scenes that really are black (loading, fade-out).
+    const px = new Uint8Array(4);
+    const lit = () => {
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      for (let i = 1; i < 64; i++) {
+        gl.readPixels(Math.floor((width * (i % 8)) / 8), Math.floor((height * i) / 64), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+        if (px[0] + px[1] + px[2] > 0) return true;
+      }
+      return false;
+    };
+    for (const end = performance.now() + 1500; !lit() && performance.now() < end; ) await new Promise((r) => setTimeout(r, 50));
     return game;
   };
   const closeGame = () => {
