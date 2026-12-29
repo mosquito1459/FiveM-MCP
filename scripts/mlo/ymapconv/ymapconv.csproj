@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- build with -p:CodeWalker=<folder that has CodeWalker.Core.dll> -->
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework><RollForward>Major</RollForward></PropertyGroup>
+  <ItemGroup>
+    <Reference Include="CodeWalker.Core"><HintPath>$(CodeWalker)\CodeWalker.Core.dll</HintPath></Reference>
+    <Reference Include="SharpDX"><HintPath>$(CodeWalker)\SharpDX.dll</HintPath></Reference>
+    <Reference Include="SharpDX.Mathematics"><HintPath>$(CodeWalker)\SharpDX.Mathematics.dll</HintPath></Reference>
+  </ItemGroup>
+</Project>

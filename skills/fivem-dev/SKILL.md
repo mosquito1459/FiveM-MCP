@@ -19,10 +19,16 @@ Call `get_server_status` once at the start. If screenshots or `Wait(0)` loops ti
 | `Cannot reach .../ai_dev_bridge` | FXServer not running, or the `ai_dev_bridge` resource isn't started (see install below) |
 | `503 ... ai_bridge_token` | convar `ai_bridge_token` not set on the server |
 | `403 Invalid bridge token` | plugin's bridge token ≠ server convar |
-| `No such player online` | nobody is connected; ask the user to join the server |
+| `No such player online` | nobody is connected; call `game_session {action: "start"}` to open FiveM and join |
 | `FiveM CEF DevTools not reachable` | the game client isn't running (NUI tools only) |
 | `screencapture is not started` | `ensure screencapture` on the server (screenshots only) |
 | RCON timeout | wrong `rcon_password`, or server down |
+
+**Opening and closing the game**: `game_session` with `start` opens FiveM, joins the configured server and waits; if it answers `connecting` or `loading`, call `wait` until `in_game`. FXServer must already be running.
+
+- If `start` or `wait` reports a crash, read its `log` and fix the cause. Do not start again with the same files.
+- `stop` force-closes the game when it does not close by itself. Ask first if the user opened the game or is playing.
+- **Map, MLO and stream resources**: start, stop or restart them only while `status` shows `players: 0`. Doing it while someone plays or loads can crash or hang their game. `stop` already waits for the server to drop the player (about 35 s).
 
 **Installing/updating the server side** (ask before editing the user's server):
 copy `${CLAUDE_PLUGIN_ROOT}/fxserver-resources/ai_dev_bridge` into the server's `resources/` folder, add `set ai_bridge_token "<same token as the plugin>"` to a non-committed cfg, then `restart_resource ai_dev_bridge`. Never install it on a public server.
@@ -70,7 +76,40 @@ Everything here runs **inside the FiveM process** (CEF DevTools + the game's own
 - Natives returning BOOL often give `1`/`false` rather than `true`. Write `x == true or x == 1`.
 - Wrap NUI callback bodies in `pcall` and always call `cb(...)`, otherwise `fetch('https://res/cb')` hangs forever (check `get_nui_callbacks`).
 
-## 5. Ground rules
+## 5. Building interiors (MLO)
+
+**Tools first.** MLO work needs Blender, Sollumz, PyMateria, .NET SDK 8 and CodeWalker. Do not ask the user to install them by hand: run the setup script, which installs only what is missing.
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/scripts/setup-mlo-tools.mjs"            # check only
+node "${CLAUDE_PLUGIN_ROOT}/scripts/setup-mlo-tools.mjs" --install  # install what is missing
+```
+
+(Without the plugin, use the `scripts/` folder of the FiveM-MCP repo.)
+
+- Tell the user in one line what will be installed, then run it. Everything comes from winget or the projects' official GitHub.
+- **PyMateria has a licence only the user can accept.** The script stops there and prints the link. Show the link, wait for a clear yes, then add `--accept-pymateria-license`. Never add that flag on your own.
+- GTA V is a paid game: if it is missing, the user must install it and start FiveM once.
+- Other locations: set `BLENDER_PATH` (blender.exe) or `CODEWALKER_PATH` (folder with CodeWalker.Core.dll).
+- Installed but not visible in the user's own Blender? Ask them to run the same command in a normal terminal.
+
+**Then read [references/mlo-from-photos.md](references/mlo-from-photos.md)** and follow it. It turns photos or a description into an interior with one plan file and `scripts/mlo/mlo.mjs` (`catalog`, `sheet`, `find`, `render`, `build`); you do not write Blender code. The rules below are what that script already does for you; you need them only when working by hand or when something fails.
+
+**Assets.** Use GTA V models and textures first. Make new geometry when nothing fits (usually walls, floors, ceilings), when the user asks, or to optimize, and say why. Get names and sizes from the game files, never from memory.
+
+**What the working test room has** (loaded in game this way; the `itypDependencies_2` rule was proven by removing only that, and without it the game crashes when the ymap loads):
+
+- `_manifest.ymf` with `INTERIOR_DATA` in **both** `imapDependencies_2` (the ymap, depends on your ytyp) **and** `itypDependencies_2` (your ytyp, depends on the ytyps of the props inside). Leaving out the second one means the interior is never registered.
+- An `Interiors` entry naming the MLO and its collision. The ymap has `contentFlags` 73 and lists the collision under `physicsDictionaries`.
+- The MLO archetype is `ASSETLESS` with `assetName` set, and its asset in Sollumz is the collision object. Create limbo first with `sollumz.createlimboroom`.
+- Portals point from the inside out. Every collision surface carries its room id.
+- Sollumz takes a texture's name from the image's **file name**. An image without a file exports with no texture.
+
+**Test in this order.** Render the exported files and look at them. With `players: 0`, place the room far from where the player spawns and start it. Join, then check that `GetInteriorInfo` lists the interior **before** going near. Only then enter, frozen until `IsInteriorReady`. If it is not listed, do not go in: fix the manifest.
+
+**Removing an interior.** `RemoveIpl` hides it, but its collision stays as invisible walls and floors, because that is a separate `.ybn` named after the interior (`v_bahama.ybn` and `hi@v_bahama.ybn` for Bahama Mamas). Stream tiny replacements with the same names from the resource that calls `RemoveIpl`. Check with a grid of downward ray casts before and after, not only a picture: Bahama Mamas went from 75 hits to 0.
+
+## 6. Ground rules
 
 - Dev servers only. Don't run destructive commands (`quit`, stopping unrelated resources, mutating DB writes) without asking.
 - Always run `cleanup_session` (or `reset_nui_focus`) when finished so the user's game is left clean and mouse isn't trapped.

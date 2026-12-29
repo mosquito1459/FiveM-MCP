@@ -4,6 +4,7 @@ import { BridgeClient } from "../bridgeClient.js";
 import { CdpClient } from "../cdpClient.js";
 import { readClientLog } from "../clientLog.js";
 import { controlFiveMWindow } from "../processControl.js";
+import { gameSession } from "../gameProcess.js";
 import { text, json, fail, evalResult } from "./result.js";
 
 const target = z.number().int().optional().describe("Server ID of the player. Omit to use the first connected player.");
@@ -263,6 +264,23 @@ export function registerClientTools(server: McpServer, bridge: BridgeClient, cdp
     async ({ action, key, holdMs, steps }) => {
       try {
         return json(await controlFiveMWindow({ action, key, holdMs, steps }));
+      } catch (err: any) {
+        return fail(err.message);
+      }
+    }
+  );
+
+  server.tool(
+    "game_session",
+    "Opens and closes the FiveM game on this PC and joins the configured dev server. `start` launches FiveM, connects and waits until the player is in the game; `wait` keeps waiting if it is still loading; `status` reports the phase (closed, launching, connecting, loading, online, in_game); `stop` closes the game. If the game crashes while joining, the reply says so with the crash lines from the log.",
+    {
+      action: z.enum(["status", "start", "wait", "stop"]).default("status"),
+      waitMs: z.number().int().min(0).max(240000).default(50000).describe("Longest wait for `start` and `wait`. If it runs out, call `wait` again."),
+    },
+    async ({ action, waitMs }) => {
+      try {
+        const r = await gameSession(bridge, action, waitMs);
+        return "error" in r ? { isError: true, ...json(r) } : json(r);
       } catch (err: any) {
         return fail(err.message);
       }
