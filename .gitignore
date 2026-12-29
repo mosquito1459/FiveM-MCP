@@ -3,3 +3,4 @@ node_modules/
 *.tmp.mjs
 # dist/fivem-mcp.mjs is committed on purpose: plugin installs don't run npm install
 skills/fivem-dev/local.md
+__pycache__/
